@@ -17,9 +17,21 @@ const DATABASE_URL =
   process.env.POSTGRES_URL ||
   process.env.POSTGRES_PRISMA_URL ||
   '';
+const DATABASE_URL_UNPOOLED = process.env.DATABASE_URL_UNPOOLED || DATABASE_URL;
 
 let pool: Pool | null = null;
 let schemaReady = false;
+
+function makePool(connStr: string, max = 5): Pool {
+  return new Pool({
+    connectionString: connStr,
+    ssl:
+      connStr.includes('localhost') || connStr.includes('127.0.0.1')
+        ? false
+        : { rejectUnauthorized: false },
+    max,
+  });
+}
 
 function getPool(): Pool {
   if (!DATABASE_URL) {
@@ -28,13 +40,7 @@ function getPool(): Pool {
     );
   }
   if (!pool) {
-    pool = new Pool({
-      connectionString: DATABASE_URL,
-      ssl: DATABASE_URL.includes('localhost') || DATABASE_URL.includes('127.0.0.1')
-        ? false
-        : { rejectUnauthorized: false },
-      max: 5,
-    });
+    pool = makePool(DATABASE_URL, 5);
   }
   return pool;
 }
@@ -67,8 +73,20 @@ function verifyPassword(password: string, stored: string): boolean {
 // Schema Auto-Initialization & Default Admin Seed
 // =====================================================================
 
-async function ensureSchema(db: Pool): Promise<void> {
+async function ensureSchema(_db: Pool): Promise<void> {
   if (schemaReady) return;
+  const useDirect = Boolean(DATABASE_URL_UNPOOLED && DATABASE_URL_UNPOOLED !== DATABASE_URL);
+  const schemaDb = useDirect ? makePool(DATABASE_URL_UNPOOLED, 1) : _db;
+  try {
+    await runSchemaQueries(schemaDb);
+  } finally {
+    if (useDirect) {
+      await schemaDb.end().catch(() => undefined);
+    }
+  }
+}
+
+async function runSchemaQueries(db: Pool): Promise<void> {
 
   await db.query(`
     CREATE TABLE IF NOT EXISTS users (
@@ -615,8 +633,21 @@ export default async function handler(req: Req, res: Res): Promise<void> {
         }
         sendJson(res, {
           ok: true,
-          backend: 'vercel-postgres',
-          database: 'PostgreSQL',
+          backend: 'vercel-neon-postgres',
+          database: 'PostgreSQL (Neon)',
+          branch: process.env.NEON_BRANCH || 'production',
+          services: {
+            postgres: Boolean(DATABASE_URL),
+            objectStorage: Boolean(
+              process.env.AWS_ENDPOINT_URL_S3 &&
+                process.env.AWS_ACCESS_KEY_ID &&
+                process.env.AWS_SECRET_ACCESS_KEY
+            ),
+            functions: Boolean(process.env.NEON_FUNCTION_HOST_SUFFIX),
+            realtime: Boolean(
+              process.env.NEON_REALTIME_URL && process.env.NEON_REALTIME_SECRET
+            ),
+          },
           counts,
         });
         return;
