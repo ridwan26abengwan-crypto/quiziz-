@@ -1,6 +1,10 @@
 import crypto from 'crypto';
 import type { IncomingMessage, ServerResponse } from 'http';
-import { Pool } from 'pg';
+import pg from 'pg';
+import type { Pool as PgPool } from 'pg';
+
+const { Pool } = pg;
+type Pool = PgPool;
 
 // =====================================================================
 // EduPancasila Quiz - Vercel Serverless API (PostgreSQL: Neon/Supabase)
