@@ -1,5 +1,12 @@
 import crypto from 'crypto';
 import type { IncomingMessage, ServerResponse } from 'http';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import pg from 'pg';
 import type { Pool as PgPool } from 'pg';
 
@@ -431,13 +438,51 @@ function mapMaterial(row: Record<string, unknown>) {
   return out;
 }
 
+const STORAGE_BUCKET = process.env.NEON_STORAGE_BUCKET || 'uploads';
+const NEON_S3_PREFIX = 'neon-s3:';
+
+let s3Client: S3Client | null = null;
+
+function isStorageConfigured(): boolean {
+  return Boolean(
+    process.env.AWS_ENDPOINT_URL_S3 &&
+      process.env.AWS_ACCESS_KEY_ID &&
+      process.env.AWS_SECRET_ACCESS_KEY
+  );
+}
+
+function getS3Client(): S3Client {
+  if (!isStorageConfigured()) {
+    throw new Error(
+      'Neon Object Storage belum terkonfigurasi. Pastikan AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID, dan AWS_SECRET_ACCESS_KEY ada di Environment Variables.'
+    );
+  }
+  if (!s3Client) {
+    s3Client = new S3Client({
+      region: process.env.AWS_REGION || 'us-east-2',
+      endpoint: process.env.AWS_ENDPOINT_URL_S3,
+      forcePathStyle: true,
+      credentials: {
+        accessKeyId: process.env.AWS_ACCESS_KEY_ID || '',
+        secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || '',
+      },
+    });
+  }
+  return s3Client;
+}
+
 function mapBook(row: Record<string, unknown>) {
+  const id = String(row.id);
+  const rawUrl = String(row.file_url || '');
+  const resolvedUrl = rawUrl.startsWith(NEON_S3_PREFIX)
+    ? `/api/index?action=book_file&id=${encodeURIComponent(id)}`
+    : rawUrl;
   return {
-    id: String(row.id),
+    id,
     title: String(row.title),
     description: String(row.description || ''),
     fileName: String(row.file_name),
-    fileUrl: String(row.file_url),
+    fileUrl: resolvedUrl,
     totalPages: Number(row.total_pages || 1),
     isActive: Boolean(row.is_active),
     uploadedBy: String(row.uploaded_by || 'system'),
@@ -1457,22 +1502,100 @@ export default async function handler(req: Req, res: Res): Promise<void> {
         return;
       }
 
+      case 'book_file': {
+        const bookId = (url.searchParams.get('id') || '').trim();
+        if (!bookId) return sendError(res, 'Parameter id buku wajib diisi.', 400);
+        const r = await db.query(`SELECT file_url, file_name FROM books WHERE id = $1 LIMIT 1`, [bookId]);
+        const row = r.rows[0];
+        if (!row) return sendError(res, 'Buku PDF tidak ditemukan.', 404);
+        const rawUrl = String(row.file_url || '');
+        if (!rawUrl.startsWith(NEON_S3_PREFIX)) {
+          res.statusCode = 302;
+          res.setHeader('Location', rawUrl);
+          res.setHeader('Cache-Control', 'no-store');
+          res.end();
+          return;
+        }
+        const key = rawUrl.slice(NEON_S3_PREFIX.length);
+        const safeName = String(row.file_name || 'buku.pdf').replace(/["\r\n]/g, '');
+        const s3 = getS3Client();
+        const signedUrl = await getSignedUrl(
+          s3,
+          new GetObjectCommand({
+            Bucket: STORAGE_BUCKET,
+            Key: key,
+            ResponseContentType: 'application/pdf',
+            ResponseContentDisposition: `inline; filename="${safeName}"`,
+          }),
+          { expiresIn: 3600 }
+        );
+        res.statusCode = 302;
+        res.setHeader('Location', signedUrl);
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end();
+        return;
+      }
+
+      case 'book_presign_upload': {
+        const teacher = await requireTeacher();
+        if (!teacher) return;
+        const body = await readJsonBody(req);
+        const origName = String(body.fileName || 'buku.pdf').trim();
+        const ext = origName.toLowerCase().endsWith('.pdf') ? '.pdf' : '.pdf';
+        const baseName = origName
+          .replace(/\.pdf$/i, '')
+          .replace(/[^a-zA-Z0-9._-]+/g, '_')
+          .slice(0, 80) || 'buku';
+        const bookId = String(body.id || '').trim() || generateId('buku');
+        const key = `books/${Date.now()}_${baseName}${ext}`;
+        const s3 = getS3Client();
+        const uploadUrl = await getSignedUrl(
+          s3,
+          new PutObjectCommand({
+            Bucket: STORAGE_BUCKET,
+            Key: key,
+            ContentType: 'application/pdf',
+          }),
+          { expiresIn: 900 }
+        );
+        sendJson(res, {
+          ok: true,
+          bookId,
+          key,
+          bucket: STORAGE_BUCKET,
+          uploadUrl,
+          fileName: origName,
+        });
+        return;
+      }
+
       case 'book_upsert': {
         const teacher = await requireTeacher();
         if (!teacher) return;
         const body = await readJsonBody(req);
         const id = String(body.id || '').trim() || generateId('buku');
+        const storageKey = String(body.storageKey || '').trim();
+        const rawFileUrl = storageKey
+          ? `${NEON_S3_PREFIX}${storageKey}`
+          : String(body.fileUrl || '').trim();
         await db.query(
           `INSERT INTO books (id, title, description, file_name, file_url, total_pages, is_active, uploaded_by)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-           ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title, description=EXCLUDED.description,
-           total_pages=EXCLUDED.total_pages, is_active=EXCLUDED.is_active, updated_at=NOW()`,
+           ON CONFLICT (id) DO UPDATE SET
+             title=EXCLUDED.title,
+             description=EXCLUDED.description,
+             file_name=CASE WHEN EXCLUDED.file_name <> '' THEN EXCLUDED.file_name ELSE books.file_name END,
+             file_url=CASE WHEN EXCLUDED.file_url <> '' THEN EXCLUDED.file_url ELSE books.file_url END,
+             total_pages=EXCLUDED.total_pages,
+             is_active=EXCLUDED.is_active,
+             updated_at=NOW()`,
           [
             id,
             String(body.title || 'Buku PDF').slice(0, 200),
             String(body.description || ''),
             String(body.fileName || 'buku.pdf'),
-            String(body.fileUrl || ''),
+            rawFileUrl,
             Math.max(1, Number(body.totalPages || 1)),
             Boolean(body.isActive),
             teacher.uid,
@@ -1484,12 +1607,56 @@ export default async function handler(req: Req, res: Res): Promise<void> {
       }
 
       case 'book_upload': {
-        sendError(
-          res,
-          'Unggah file PDF langsung ke disk tidak didukung di Vercel Serverless. Gunakan URL PDF eksternal/Google Drive atau simpan buku PDF di folder public/books/.',
-          400,
-          'UPLOAD_UNSUPPORTED_SERVERLESS'
+        const teacher = await requireTeacher();
+        if (!teacher) return;
+        const body = await readJsonBody(req);
+        const base64Data = String(body.fileBase64 || '').trim();
+        if (!base64Data) {
+          sendError(res, 'Data file PDF tidak ditemukan.', 400);
+          return;
+        }
+        const origName = String(body.fileName || 'buku.pdf').trim();
+        const baseName = origName
+          .replace(/\.pdf$/i, '')
+          .replace(/[^a-zA-Z0-9._-]+/g, '_')
+          .slice(0, 80) || 'buku';
+        const bookId = String(body.id || '').trim() || generateId('buku');
+        const key = `books/${Date.now()}_${baseName}.pdf`;
+        const buffer = Buffer.from(base64Data, 'base64');
+        const s3 = getS3Client();
+        await s3.send(
+          new PutObjectCommand({
+            Bucket: STORAGE_BUCKET,
+            Key: key,
+            Body: buffer,
+            ContentType: 'application/pdf',
+          })
         );
+        const storedUrl = `${NEON_S3_PREFIX}${key}`;
+        await db.query(
+          `INSERT INTO books (id, title, description, file_name, file_url, total_pages, is_active, uploaded_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+           ON CONFLICT (id) DO UPDATE SET
+             title=EXCLUDED.title,
+             description=EXCLUDED.description,
+             file_name=EXCLUDED.file_name,
+             file_url=EXCLUDED.file_url,
+             total_pages=EXCLUDED.total_pages,
+             is_active=EXCLUDED.is_active,
+             updated_at=NOW()`,
+          [
+            bookId,
+            String(body.title || origName).slice(0, 200),
+            String(body.description || ''),
+            origName,
+            storedUrl,
+            Math.max(1, Number(body.totalPages || 1)),
+            Boolean(body.isActive),
+            teacher.uid,
+          ]
+        );
+        const saved = await db.query(`SELECT * FROM books WHERE id = $1`, [bookId]);
+        sendJson(res, { ok: true, item: mapBook(saved.rows[0]) });
         return;
       }
 
@@ -1507,7 +1674,16 @@ export default async function handler(req: Req, res: Res): Promise<void> {
       case 'book_delete': {
         if (!(await requireTeacher())) return;
         const body = await readJsonBody(req);
-        await db.query(`DELETE FROM books WHERE id = $1`, [String(body.bookId || '')]);
+        const bookId = String(body.bookId || '');
+        const existing = await db.query(`SELECT file_url FROM books WHERE id = $1 LIMIT 1`, [bookId]);
+        const rawUrl = String(existing.rows[0]?.file_url || '');
+        if (rawUrl.startsWith(NEON_S3_PREFIX) && isStorageConfigured()) {
+          const key = rawUrl.slice(NEON_S3_PREFIX.length);
+          await getS3Client()
+            .send(new DeleteObjectCommand({ Bucket: STORAGE_BUCKET, Key: key }))
+            .catch(() => undefined);
+        }
+        await db.query(`DELETE FROM books WHERE id = $1`, [bookId]);
         sendJson(res, { ok: true });
         return;
       }

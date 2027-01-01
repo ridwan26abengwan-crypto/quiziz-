@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiUpload, ApiError, getTeacherToken, setTeacherToken } from '../lib/api';
+import { apiGet, apiPost, ApiError, getTeacherToken, setTeacherToken } from '../lib/api';
 import { SEED_BOOK, SEED_MATERIALS, SEED_QUESTIONS, SEED_QUIZ } from '../data/seedData';
 import type {
   Book,
@@ -646,6 +646,19 @@ export async function deleteMaterialByTeacher(materialId: string): Promise<void>
   notifyDataRefresh();
 }
 
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca file PDF.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export async function uploadAndSaveBookByTeacher(input: {
   id?: string;
   file?: File | null;
@@ -658,17 +671,61 @@ export async function uploadAndSaveBookByTeacher(input: {
   uploadedBy?: string;
 }): Promise<Book> {
   if (input.file) {
-    const formData = new FormData();
-    if (input.id) formData.append('id', input.id);
-    formData.append('file', input.file);
-    formData.append('title', input.title);
-    formData.append('description', input.description || '');
-    formData.append('totalPages', String(input.totalPages));
-    formData.append('isActive', input.isActive ? '1' : '0');
+    // 1. Minta presigned URL dari backend agar bisa upload langsung ke Neon Object Storage
+    //    (aman untuk file PDF besar tanpa terkena batas 4.5 MB Vercel Serverless)
+    try {
+      const presign = await apiPost<{
+        bookId: string;
+        key: string;
+        uploadUrl: string;
+        fileName: string;
+      }>('book_presign_upload', {
+        id: input.id,
+        fileName: input.file.name,
+        contentType: 'application/pdf',
+      });
 
-    const res = await apiUpload<{ item: Book }>('book_upload', formData);
-    notifyDataRefresh();
-    return res.item;
+      const putRes = await fetch(presign.uploadUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/pdf',
+        },
+        body: input.file,
+      });
+
+      if (!putRes.ok) {
+        throw new Error(`Unggah ke Neon Storage gagal (HTTP ${putRes.status}).`);
+      }
+
+      const res = await apiPost<{ item: Book }>('book_upsert', {
+        id: presign.bookId,
+        title: input.title,
+        description: input.description || '',
+        fileName: presign.fileName,
+        storageKey: presign.key,
+        totalPages: input.totalPages,
+        isActive: input.isActive,
+      });
+      notifyDataRefresh();
+      return res.item;
+    } catch (directErr) {
+      // Fallback: jika browser diblokir CORS saat PUT langsung & file <= 3 MB, kirim via API
+      if (input.file.size <= 3 * 1024 * 1024) {
+        const fileBase64 = await fileToBase64(input.file);
+        const res = await apiPost<{ item: Book }>('book_upload', {
+          id: input.id,
+          title: input.title,
+          description: input.description || '',
+          fileName: input.file.name,
+          fileBase64,
+          totalPages: input.totalPages,
+          isActive: input.isActive,
+        });
+        notifyDataRefresh();
+        return res.item;
+      }
+      throw directErr;
+    }
   }
 
   const res = await apiPost<{ item: Book }>('book_upsert', {
