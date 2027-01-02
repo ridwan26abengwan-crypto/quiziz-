@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
@@ -56,7 +56,7 @@ import {
   type AchievementNoticePayload,
 } from './AchievementNotice';
 import { LeaderboardView } from './LeaderboardView';
-import { PdfBookReader } from './PdfBookReader';
+import { PdfBookReader, preloadBookPdf } from './PdfBookReader';
 import { QuizRunner } from './QuizRunner';
 
 export type StudentTab =
@@ -223,6 +223,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   };
 
   const activeDisplayBook = books.find((b) => b.isActive) || books[0] || null;
+
+  // Muat awal (prefetch) buku aktif di latar belakang agar menu Membaca Buku terbuka instan
+  useEffect(() => {
+    if (activeDisplayBook && activeDisplayBook.isActive) {
+      preloadBookPdf(activeDisplayBook);
+    }
+  }, [activeDisplayBook?.id, activeDisplayBook?.fileUrl, activeDisplayBook?.isActive]);
+
   const totalBookPages =
     activeDisplayBook?.totalPages ||
     readingProgress?.totalPages ||

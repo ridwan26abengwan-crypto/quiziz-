@@ -35,6 +35,66 @@ interface PdfBookReaderProps {
 
 const PAGES_PER_GROUP = 24;
 
+// Cache PDFDocumentProxy di memori agar buka ulang / pindah tab langsung instan (0 ms)
+const pdfDocCache = new Map<string, Promise<pdfjsLib.PDFDocumentProxy>>();
+
+function loadPdfWithCache(
+  book: Pick<Book, 'fileUrl' | 'directUrl'>,
+  onProgress?: (pct: number) => void,
+  forceReload = false
+): Promise<pdfjsLib.PDFDocumentProxy> {
+  const cacheKey = book.fileUrl;
+  if (forceReload) {
+    pdfDocCache.delete(cacheKey);
+  }
+  const existing = pdfDocCache.get(cacheKey);
+  if (existing) {
+    onProgress?.(100);
+    return existing;
+  }
+
+  const startTask = (url: string) => {
+    const task = pdfjsLib.getDocument({
+      url,
+      disableRange: true,
+      disableStream: true,
+      withCredentials: false,
+    });
+    if (onProgress) {
+      task.onProgress = (evt: { loaded: number; total: number }) => {
+        if (evt.total > 0) {
+          onProgress(Math.min(99, Math.round((evt.loaded / evt.total) * 100)));
+        }
+      };
+    }
+    return task.promise;
+  };
+
+  // Gunakan directUrl (langsung ke Neon S3 tanpa hop redirect Vercel) bila tersedia,
+  // lalu fallback ke fileUrl jika directUrl sudah kedaluwarsa.
+  const primaryUrl = book.directUrl || book.fileUrl;
+  const promise = startTask(primaryUrl).catch((err) => {
+    if (book.directUrl && book.directUrl !== book.fileUrl) {
+      return startTask(book.fileUrl);
+    }
+    throw err;
+  });
+
+  pdfDocCache.set(cacheKey, promise);
+  promise.catch(() => {
+    if (pdfDocCache.get(cacheKey) === promise) {
+      pdfDocCache.delete(cacheKey);
+    }
+  });
+  return promise;
+}
+
+export function preloadBookPdf(book: Pick<Book, 'fileUrl' | 'directUrl'> | null | undefined): void {
+  if (!book || !book.fileUrl) return;
+  if (pdfDocCache.has(book.fileUrl)) return;
+  loadPdfWithCache(book).catch(() => undefined);
+}
+
 export const PdfBookReader: React.FC<PdfBookReaderProps> = ({
   books,
   progress,
@@ -75,6 +135,7 @@ export const PdfBookReader: React.FC<PdfBookReaderProps> = ({
   );
   const [zoom, setZoom] = useState<number>(compact ? 0.95 : 1.1);
   const [loadingPdf, setLoadingPdf] = useState<boolean>(false);
+  const [loadProgress, setLoadProgress] = useState<number>(0);
   const [pdfError, setPdfError] = useState<string>('');
   const [showPageList, setShowPageList] = useState<boolean>(!compact);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -107,24 +168,29 @@ export const PdfBookReader: React.FC<PdfBookReaderProps> = ({
   useEffect(() => {
     if (!activeBook) return;
     let cancelled = false;
-    setLoadingPdf(true);
+    const isCached = pdfDocCache.has(activeBook.fileUrl) && reloadNonce === 0;
+    if (!isCached) {
+      setLoadingPdf(true);
+      setLoadProgress(0);
+    }
     setPdfError('');
-    setPdfDoc(null);
+    if (!isCached) {
+      setPdfDoc(null);
+    }
     setNumPages(Math.max(1, activeBook.totalPages || 1));
 
-    // disableRange & disableStream mencegah kegagalan CORS saat PDF.js membaca
-    // presigned URL Neon Object Storage (karena header Content-Range tidak di-expose)
-    const loadingTask = pdfjsLib.getDocument({
-      url: activeBook.fileUrl,
-      disableRange: true,
-      disableStream: true,
-      withCredentials: false,
-    });
-    loadingTask.promise
+    loadPdfWithCache(
+      activeBook,
+      (pct) => {
+        if (!cancelled) setLoadProgress(pct);
+      },
+      reloadNonce > 0
+    )
       .then((docProxy) => {
         if (cancelled) return;
         setPdfDoc(docProxy);
         setNumPages(docProxy.numPages);
+        setLoadProgress(100);
 
         if (initializedBookRef.current !== activeBook.id) {
           initializedBookRef.current = activeBook.id;
@@ -569,8 +635,19 @@ export const PdfBookReader: React.FC<PdfBookReaderProps> = ({
           } edu-card p-4 sm:p-6 flex flex-col items-center justify-center min-h-[520px] bg-[#EEF3FA]/60 overflow-auto`}
         >
           {loadingPdf && (
-            <div className="py-16 text-center text-sm font-medium text-[#6C7890]">
-              Memuat halaman buku Pendidikan Pancasila...
+            <div className="py-16 w-full max-w-sm text-center space-y-3">
+              <div className="text-sm font-bold text-[#063B8F]">
+                Memuat buku... {loadProgress > 0 ? `${loadProgress}%` : ''}
+              </div>
+              <div className="w-full h-2.5 rounded-full bg-[#DCE8FA] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#0757C9] to-[#38BDF8] transition-all duration-150"
+                  style={{ width: `${Math.max(8, loadProgress)}%` }}
+                />
+              </div>
+              <p className="text-xs text-[#6C7890]">
+                Setelah selesai sekali, buku tersimpan di memori perangkat agar langsung terbuka cepat.
+              </p>
             </div>
           )}
 
@@ -590,7 +667,7 @@ export const PdfBookReader: React.FC<PdfBookReaderProps> = ({
             </div>
           )}
 
-          {!pdfError && (
+          {!pdfError && !loadingPdf && (
             <motion.div
               key={`${activeBook.id}-${currentPage}`}
               initial={{ opacity: 0.45, x: flipDirection * 18, scale: 0.99 }}

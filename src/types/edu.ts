@@ -92,6 +92,7 @@ export interface Book {
   description?: string;
   fileName: string;
   fileUrl: string;
+  directUrl?: string;
   totalPages: number;
   isActive: boolean;
   uploadedBy: string;

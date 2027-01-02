@@ -471,7 +471,22 @@ function getS3Client(): S3Client {
   return s3Client;
 }
 
-function mapBook(row: Record<string, unknown>) {
+async function presignBookGetUrl(key: string, fileName: string): Promise<string> {
+  const safeName = String(fileName || 'buku.pdf').replace(/["\r\n]/g, '');
+  const s3 = getS3Client();
+  return getSignedUrl(
+    s3,
+    new GetObjectCommand({
+      Bucket: STORAGE_BUCKET,
+      Key: key,
+      ResponseContentType: 'application/pdf',
+      ResponseContentDisposition: `inline; filename="${safeName}"`,
+    }),
+    { expiresIn: 3600 }
+  );
+}
+
+function mapBook(row: Record<string, unknown>, directUrl?: string) {
   const id = String(row.id);
   const rawUrl = String(row.file_url || '');
   const updatedIso = iso(row.updated_at);
@@ -481,7 +496,7 @@ function mapBook(row: Record<string, unknown>) {
     const v = crypto.createHash('md5').update(key).digest('hex').slice(0, 8);
     resolvedUrl = `/api/index?action=book_file&id=${encodeURIComponent(id)}&v=${v}`;
   }
-  return {
+  const out: Record<string, unknown> = {
     id,
     title: String(row.title),
     description: String(row.description || ''),
@@ -493,6 +508,10 @@ function mapBook(row: Record<string, unknown>) {
     createdAt: iso(row.created_at),
     updatedAt: updatedIso,
   };
+  if (directUrl) {
+    out.directUrl = directUrl;
+  }
+  return out;
 }
 
 function mapQuiz(row: Record<string, unknown>) {
@@ -1263,7 +1282,21 @@ export default async function handler(req: Req, res: Res): Promise<void> {
             ? `SELECT * FROM books ORDER BY created_at DESC`
             : `SELECT * FROM books WHERE is_active = TRUE ORDER BY created_at DESC`
         );
-        sendJson(res, { ok: true, items: r.rows.map(mapBook) });
+        const canSign = isStorageConfigured();
+        const items = await Promise.all(
+          r.rows.map(async (row) => {
+            const rawUrl = String(row.file_url || '');
+            let directUrl: string | undefined;
+            if (canSign && rawUrl.startsWith(NEON_S3_PREFIX)) {
+              const key = rawUrl.slice(NEON_S3_PREFIX.length);
+              directUrl = await presignBookGetUrl(key, String(row.file_name || 'buku.pdf')).catch(
+                () => undefined
+              );
+            }
+            return mapBook(row, directUrl);
+          })
+        );
+        sendJson(res, { ok: true, items });
         return;
       }
 
@@ -1521,18 +1554,7 @@ export default async function handler(req: Req, res: Res): Promise<void> {
           return;
         }
         const key = rawUrl.slice(NEON_S3_PREFIX.length);
-        const safeName = String(row.file_name || 'buku.pdf').replace(/["\r\n]/g, '');
-        const s3 = getS3Client();
-        const signedUrl = await getSignedUrl(
-          s3,
-          new GetObjectCommand({
-            Bucket: STORAGE_BUCKET,
-            Key: key,
-            ResponseContentType: 'application/pdf',
-            ResponseContentDisposition: `inline; filename="${safeName}"`,
-          }),
-          { expiresIn: 3600 }
-        );
+        const signedUrl = await presignBookGetUrl(key, String(row.file_name || 'buku.pdf'));
         res.statusCode = 302;
         res.setHeader('Location', signedUrl);
         res.setHeader('Access-Control-Allow-Origin', '*');
