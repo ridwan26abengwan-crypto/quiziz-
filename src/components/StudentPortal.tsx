@@ -222,11 +222,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     return saved;
   };
 
+  const activeDisplayBook = books.find((b) => b.isActive) || books[0] || null;
   const totalBookPages =
+    activeDisplayBook?.totalPages ||
     readingProgress?.totalPages ||
-    books[0]?.totalPages ||
     OFFICIAL_TEXTBOOK_TOTAL_PAGES;
-  const bookProgressPct = readingProgress
+  const isProgressForActiveBook =
+    Boolean(readingProgress && activeDisplayBook && readingProgress.bookId === activeDisplayBook.id);
+  const bookProgressPct = isProgressForActiveBook && readingProgress
     ? Math.min(100, Math.round((readingProgress.lastPage / Math.max(1, totalBookPages)) * 100))
     : 0;
 

@@ -474,9 +474,13 @@ function getS3Client(): S3Client {
 function mapBook(row: Record<string, unknown>) {
   const id = String(row.id);
   const rawUrl = String(row.file_url || '');
-  const resolvedUrl = rawUrl.startsWith(NEON_S3_PREFIX)
-    ? `/api/index?action=book_file&id=${encodeURIComponent(id)}`
-    : rawUrl;
+  const updatedIso = iso(row.updated_at);
+  let resolvedUrl = rawUrl;
+  if (rawUrl.startsWith(NEON_S3_PREFIX)) {
+    const key = rawUrl.slice(NEON_S3_PREFIX.length);
+    const v = crypto.createHash('md5').update(key).digest('hex').slice(0, 8);
+    resolvedUrl = `/api/index?action=book_file&id=${encodeURIComponent(id)}&v=${v}`;
+  }
   return {
     id,
     title: String(row.title),
@@ -487,7 +491,7 @@ function mapBook(row: Record<string, unknown>) {
     isActive: Boolean(row.is_active),
     uploadedBy: String(row.uploaded_by || 'system'),
     createdAt: iso(row.created_at),
-    updatedAt: iso(row.updated_at),
+    updatedAt: updatedIso,
   };
 }
 

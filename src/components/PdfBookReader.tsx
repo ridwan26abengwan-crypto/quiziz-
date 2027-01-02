@@ -47,6 +47,21 @@ export const PdfBookReader: React.FC<PdfBookReaderProps> = ({
   const [selectedBookId, setSelectedBookId] = useState<string>(
     displayBooks[0]?.id || ''
   );
+  const userPickedBookRef = useRef<boolean>(false);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
+
+  // Sinkronkan buku terpilih secara otomatis saat daftar buku dari guru/admin berubah
+  useEffect(() => {
+    if (displayBooks.length === 0) return;
+    const stillExists = displayBooks.some((b) => b.id === selectedBookId);
+    if (!stillExists || !userPickedBookRef.current) {
+      if (selectedBookId !== displayBooks[0].id) {
+        initializedBookRef.current = '';
+        setSelectedBookId(displayBooks[0].id);
+      }
+    }
+  }, [displayBooks.map((b) => b.id).join(','), selectedBookId]);
+
   const activeBook =
     displayBooks.find((b) => b.id === selectedBookId) || displayBooks[0] || null;
 
@@ -94,8 +109,17 @@ export const PdfBookReader: React.FC<PdfBookReaderProps> = ({
     let cancelled = false;
     setLoadingPdf(true);
     setPdfError('');
+    setPdfDoc(null);
+    setNumPages(Math.max(1, activeBook.totalPages || 1));
 
-    const loadingTask = pdfjsLib.getDocument({ url: activeBook.fileUrl });
+    // disableRange & disableStream mencegah kegagalan CORS saat PDF.js membaca
+    // presigned URL Neon Object Storage (karena header Content-Range tidak di-expose)
+    const loadingTask = pdfjsLib.getDocument({
+      url: activeBook.fileUrl,
+      disableRange: true,
+      disableStream: true,
+      withCredentials: false,
+    });
     loadingTask.promise
       .then((docProxy) => {
         if (cancelled) return;
@@ -129,7 +153,7 @@ export const PdfBookReader: React.FC<PdfBookReaderProps> = ({
       .catch(() => {
         if (!cancelled) {
           setPdfError(
-            'File buku PDF gagal dibuka. Pastikan file buku tersedia atau buka di tab baru.'
+            'File buku PDF gagal dibuka. Pastikan file buku tersedia, lalu klik Muat Ulang atau Buka PDF Tab Baru.'
           );
         }
       })
@@ -140,7 +164,7 @@ export const PdfBookReader: React.FC<PdfBookReaderProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [activeBook?.id, activeBook?.fileUrl]);
+  }, [activeBook?.id, activeBook?.fileUrl, reloadNonce]);
 
   // Render current PDF page onto canvas
   useEffect(() => {
@@ -285,6 +309,7 @@ export const PdfBookReader: React.FC<PdfBookReaderProps> = ({
               aria-label="Pilih Buku"
               value={activeBook.id}
               onChange={(e) => {
+                userPickedBookRef.current = true;
                 initializedBookRef.current = '';
                 setSelectedBookId(e.target.value);
               }}
@@ -297,6 +322,17 @@ export const PdfBookReader: React.FC<PdfBookReaderProps> = ({
               ))}
             </select>
           )}
+
+          <button
+            type="button"
+            onClick={() => setReloadNonce((n) => n + 1)}
+            disabled={loadingPdf}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-[14px] border border-[#D4E2F4] bg-white hover:bg-[#EAF4FF] text-[#063B8F] font-bold text-xs sm:text-sm transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+            title="Muat ulang buku terbaru dari guru"
+          >
+            <RotateCcw className={`w-4 h-4 ${loadingPdf ? 'animate-spin' : ''}`} />
+            Muat Ulang
+          </button>
 
           {savedPage > 1 && currentPage !== savedPage && (
             <button
