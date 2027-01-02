@@ -286,6 +286,8 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
     totalPages: OFFICIAL_TEXTBOOK_TOTAL_PAGES,
     isActive: true,
   });
+  const [detectingPages, setDetectingPages] = useState(false);
+  const [detectedPageInfo, setDetectedPageInfo] = useState<string>('');
   const [previewBook, setPreviewBook] = useState<Book | null>(null);
 
   // Question filter & modal state
@@ -647,6 +649,41 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
   // =========================================================
   // Handlers: Book PDF Upload & CRUD
   // =========================================================
+  const detectPdfPageCount = async (file: File): Promise<number | null> => {
+    const buffer = await file.arrayBuffer();
+
+    // 1. Metode utama: PDF.js (paling akurat untuk semua PDF modern)
+    try {
+      const loadingTask = pdfjsLib.getDocument({
+        data: new Uint8Array(buffer.slice(0)),
+      });
+      const pdf = await loadingTask.promise;
+      const count = pdf.numPages;
+      await pdf.destroy().catch(() => undefined);
+      if (count >= 1) return count;
+    } catch {
+      // lanjut ke fallback pembacaan struktur PDF
+    }
+
+    // 2. Fallback: hitung objek /Type /Page langsung dari isi file PDF
+    try {
+      const rawText = new TextDecoder('latin1').decode(new Uint8Array(buffer));
+      const pageMatches = rawText.match(/\/Type\s*\/Page(?![sA-Za-z])/g);
+      if (pageMatches && pageMatches.length >= 1) {
+        return pageMatches.length;
+      }
+      const countMatches = [...rawText.matchAll(/\/Count\s+(\d+)/g)];
+      if (countMatches.length > 0) {
+        const maxCount = Math.max(...countMatches.map((m) => Number(m[1]) || 0));
+        if (maxCount >= 1) return maxCount;
+      }
+    } catch {
+      // ignore fallback error
+    }
+
+    return null;
+  };
+
   const handlePdfFileSelect = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
@@ -657,27 +694,49 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
       return;
     }
 
-    let detectedPages = bookModal.totalPages;
-    try {
-      const buf = await file.arrayBuffer();
-      const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
-      detectedPages = pdf.numPages;
-    } catch {
-      // keep existing totalPages if inspection fails
-    }
-
+    setDetectingPages(true);
+    setDetectedPageInfo('');
     setBookModal((prev) => ({
       ...prev,
       file,
       title: prev.title || file.name.replace(/\.pdf$/i, ''),
-      totalPages: detectedPages,
     }));
+
+    try {
+      const detectedPages = await detectPdfPageCount(file);
+      if (detectedPages && detectedPages >= 1) {
+        setBookModal((prev) => ({
+          ...prev,
+          file,
+          title: prev.title || file.name.replace(/\.pdf$/i, ''),
+          totalPages: detectedPages,
+        }));
+        setDetectedPageInfo(`Terdeteksi otomatis: ${detectedPages} halaman dari "${file.name}".`);
+        onNotify('info', `Jumlah halaman terdeteksi otomatis: ${detectedPages} halaman.`);
+      } else {
+        setDetectedPageInfo('Jumlah halaman belum terbaca otomatis, silakan isi manual.');
+      }
+    } finally {
+      setDetectingPages(false);
+    }
   };
 
   const handleSaveBook = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (detectingPages) {
+      onNotify('info', 'Tunggu sebentar, sedang mendeteksi jumlah halaman PDF...');
+      return;
+    }
     setBusy(true);
     try {
+      let finalTotalPages = Math.max(1, Number(bookModal.totalPages) || 1);
+      if (bookModal.file && !detectedPageInfo.startsWith('Terdeteksi otomatis:')) {
+        const rechecked = await detectPdfPageCount(bookModal.file);
+        if (rechecked && rechecked >= 1) {
+          finalTotalPages = rechecked;
+        }
+      }
+
       await uploadAndSaveBookByTeacher({
         id: bookModal.editingId,
         title: bookModal.title,
@@ -685,11 +744,15 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
         file: bookModal.file,
         existingFileName: bookModal.existingFileName,
         existingFileUrl: bookModal.existingFileUrl,
-        totalPages: bookModal.totalPages,
+        totalPages: finalTotalPages,
         isActive: bookModal.isActive,
       });
       setBookModal((p) => ({ ...p, open: false, file: null }));
-      onNotify('success', 'Buku PDF berhasil disimpan ke database.');
+      setDetectedPageInfo('');
+      onNotify(
+        'success',
+        `Buku PDF berhasil disimpan (${finalTotalPages} halaman) dan langsung tersinkron ke akun siswa.`
+      );
     } catch (err) {
       onNotify(
         'error',
@@ -3718,12 +3781,28 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                     File saat ini: {bookModal.existingFileName}
                   </p>
                 )}
+                {detectingPages && (
+                  <p className="text-xs font-semibold text-[#0757C9] mt-1.5">
+                    Mendeteksi jumlah halaman dari file PDF...
+                  </p>
+                )}
+                {!detectingPages && detectedPageInfo && (
+                  <p
+                    className={`text-xs font-semibold mt-1.5 ${
+                      detectedPageInfo.startsWith('Terdeteksi otomatis:')
+                        ? 'text-[#18A673]'
+                        : 'text-[#B45309]'
+                    }`}
+                  >
+                    {detectedPageInfo}
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-semibold mb-1">
-                    Jumlah Halaman
+                    Jumlah Halaman {detectingPages ? '(Menghitung...)' : '(Otomatis)'}
                   </label>
                   <input
                     type="number"
@@ -3735,7 +3814,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                         totalPages: Number(e.target.value) || 1,
                       }))
                     }
-                    className="w-full px-4 py-2.5 rounded-[12px] border border-[#D4E2F4] bg-[#F6F9FD] text-sm"
+                    className="w-full px-4 py-2.5 rounded-[12px] border border-[#D4E2F4] bg-[#F6F9FD] text-sm font-bold tabular-nums"
                   />
                 </div>
                 <div className="flex items-end pb-2">
@@ -3766,10 +3845,14 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={busy}
-                  className="px-5 py-2 rounded-[12px] bg-[#0757C9] text-white text-sm font-bold cursor-pointer"
+                  disabled={busy || detectingPages}
+                  className="px-5 py-2 rounded-[12px] bg-[#0757C9] text-white text-sm font-bold cursor-pointer disabled:opacity-60"
                 >
-                  {busy ? 'Mengunggah...' : 'Simpan Buku'}
+                  {detectingPages
+                    ? 'Membaca Halaman...'
+                    : busy
+                      ? 'Mengunggah...'
+                      : 'Simpan Buku'}
                 </button>
               </div>
             </form>
