@@ -2,6 +2,7 @@ import { apiGet, apiPost, ApiError, getTeacherToken, setTeacherToken } from '../
 import { SEED_BOOK, SEED_MATERIALS, SEED_QUESTIONS, SEED_QUIZ } from '../data/seedData';
 import type {
   Book,
+  InstitutionBranding,
   Material,
   MaterialStatus,
   Question,
@@ -837,4 +838,93 @@ export async function deleteQuizByTeacher(quizId: string): Promise<void> {
 export async function deleteReflectionByTeacher(reflectionId: string): Promise<void> {
   await apiPost('reflection_delete', { reflectionId });
   notifyDataRefresh();
+}
+
+// =====================================================================
+// Institution Branding & Logo Upload
+// =====================================================================
+
+const DEFAULT_BRANDING: InstitutionBranding = {
+  institutionName: 'EDU PANCASILA',
+  logoUrl: '',
+  logoMime: '',
+};
+
+export async function fetchBranding(): Promise<InstitutionBranding> {
+  try {
+    const res = await apiGet<{ branding?: InstitutionBranding }>('branding');
+    return res.branding || DEFAULT_BRANDING;
+  } catch {
+    return DEFAULT_BRANDING;
+  }
+}
+
+export function subscribeBranding(
+  callback: (branding: InstitutionBranding) => void
+): () => void {
+  return createPoller(async () => {
+    const res = await apiGet<{ branding?: InstitutionBranding }>('branding');
+    if (res.branding) callback(res.branding);
+  });
+}
+
+export async function uploadAndSaveBranding(input: {
+  institutionName?: string;
+  file?: File | null;
+}): Promise<InstitutionBranding> {
+  if (input.file) {
+    const contentType = input.file.type || 'image/png';
+    try {
+      const presign = await apiPost<{
+        key: string;
+        uploadUrl: string;
+        contentType: string;
+      }>('branding_presign_upload', {
+        fileName: input.file.name,
+        contentType,
+      });
+
+      const putRes = await fetch(presign.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': presign.contentType },
+        body: input.file,
+      });
+      if (!putRes.ok) {
+        throw new Error(`Unggah logo gagal (HTTP ${putRes.status}).`);
+      }
+
+      const res = await apiPost<{ branding: InstitutionBranding }>('branding_update', {
+        institutionName: input.institutionName || '',
+        storageKey: presign.key,
+        contentType: presign.contentType,
+      });
+      notifyDataRefresh();
+      return res.branding;
+    } catch (directErr) {
+      if (input.file.size <= 3 * 1024 * 1024) {
+        const fileBase64 = await fileToBase64(input.file);
+        const res = await apiPost<{ branding: InstitutionBranding }>('branding_upload', {
+          institutionName: input.institutionName || '',
+          fileName: input.file.name,
+          contentType,
+          fileBase64,
+        });
+        notifyDataRefresh();
+        return res.branding;
+      }
+      throw directErr;
+    }
+  }
+
+  const res = await apiPost<{ branding: InstitutionBranding }>('branding_update', {
+    institutionName: input.institutionName || '',
+  });
+  notifyDataRefresh();
+  return res.branding;
+}
+
+export async function resetInstitutionLogo(): Promise<InstitutionBranding> {
+  const res = await apiPost<{ branding: InstitutionBranding }>('branding_reset_logo', {});
+  notifyDataRefresh();
+  return res.branding;
 }

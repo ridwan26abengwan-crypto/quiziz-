@@ -190,3 +190,9 @@ export interface LeaderboardEntry {
   quizCount: number;
   predicate: string;
 }
+
+export interface InstitutionBranding {
+  institutionName: string;
+  logoUrl: string;
+  logoMime?: string;
+}

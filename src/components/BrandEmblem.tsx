@@ -1,6 +1,46 @@
-import React from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { subscribeBranding } from '../services/eduService';
+import type { InstitutionBranding } from '../types/edu';
 
-export const PancasilaCrestIcon: React.FC<{ className?: string }> = ({
+const DEFAULT_BRANDING: InstitutionBranding = {
+  institutionName: 'EDU PANCASILA',
+  logoUrl: '',
+  logoMime: '',
+};
+
+interface BrandContextValue {
+  branding: InstitutionBranding;
+  setBranding: (next: InstitutionBranding) => void;
+}
+
+const BrandContext = createContext<BrandContextValue>({
+  branding: DEFAULT_BRANDING,
+  setBranding: () => undefined,
+});
+
+export const BrandProvider: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const [branding, setBranding] = useState<InstitutionBranding>(DEFAULT_BRANDING);
+
+  useEffect(() => {
+    return subscribeBranding((next) => {
+      setBranding(next);
+    });
+  }, []);
+
+  return (
+    <BrandContext.Provider value={{ branding, setBranding }}>
+      {children}
+    </BrandContext.Provider>
+  );
+};
+
+export function useBranding(): BrandContextValue {
+  return useContext(BrandContext);
+}
+
+export const DefaultPancasilaSvg: React.FC<{ className?: string }> = ({
   className = 'w-10 h-10',
 }) => (
   <svg
@@ -29,6 +69,30 @@ export const PancasilaCrestIcon: React.FC<{ className?: string }> = ({
     />
   </svg>
 );
+
+export const PancasilaCrestIcon: React.FC<{ className?: string }> = ({
+  className = 'w-10 h-10',
+}) => {
+  const { branding } = useBranding();
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [branding.logoUrl]);
+
+  if (branding.logoUrl && !imgFailed) {
+    return (
+      <img
+        src={branding.logoUrl}
+        alt={branding.institutionName || 'Logo Lembaga'}
+        onError={() => setImgFailed(true)}
+        className={`${className} object-contain rounded-xl bg-white/95 p-0.5 shadow-xs`}
+      />
+    );
+  }
+
+  return <DefaultPancasilaSvg className={className} />;
+};
 
 export const IndonesiaFlagMark: React.FC<{ className?: string }> = ({
   className = 'w-7 h-5',

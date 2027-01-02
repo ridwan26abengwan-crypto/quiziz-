@@ -86,6 +86,7 @@ import {
   deleteStudentByTeacher,
   deleteTeacherInvite,
   rejectTeacherRequest,
+  resetInstitutionLogo,
   saveGeneratedQuestionsBatch,
   seedInitialCurriculumIfEmpty,
   subscribeTeacherAccounts,
@@ -100,13 +101,14 @@ import {
   updateQuestionDifficultyByTeacher,
   updateTeacherSelfProfile,
   uploadAndSaveBookByTeacher,
+  uploadAndSaveBranding,
   upsertMaterialByTeacher,
   upsertQuestionByTeacher,
   upsertQuizByTeacher,
   upsertStudentByTeacher,
   type TeacherUser,
 } from '../services/eduService';
-import { PancasilaCrestIcon } from './BrandEmblem';
+import { DefaultPancasilaSvg, PancasilaCrestIcon, useBranding } from './BrandEmblem';
 import { AdminAnalyticsDashboard } from './AdminAnalyticsDashboard';
 import { ConfirmDialog, type ConfirmDialogState } from './ConfirmDialog';
 import { LeaderboardView } from './LeaderboardView';
@@ -214,6 +216,89 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
     } finally {
       setConfirmLoading(false);
     }
+  };
+
+  const { branding, setBranding } = useBranding();
+  const [institutionNameInput, setInstitutionNameInput] = useState(
+    branding.institutionName || 'EDU PANCASILA'
+  );
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [logoPreviewUrl, setLogoPreviewUrl] = useState<string>('');
+  const [savingBranding, setSavingBranding] = useState(false);
+
+  useEffect(() => {
+    setInstitutionNameInput(branding.institutionName || 'EDU PANCASILA');
+  }, [branding.institutionName]);
+
+  useEffect(() => {
+    if (!logoFile) {
+      setLogoPreviewUrl('');
+      return;
+    }
+    const objUrl = URL.createObjectURL(logoFile);
+    setLogoPreviewUrl(objUrl);
+    return () => URL.revokeObjectURL(objUrl);
+  }, [logoFile]);
+
+  const handleSelectLogoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
+    if (!allowed.includes(file.type)) {
+      onNotify('error', 'Format logo harus PNG, JPG, WebP, atau SVG.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      onNotify('error', 'Ukuran file logo maksimal 5 MB.');
+      return;
+    }
+    setLogoFile(file);
+  };
+
+  const handleSaveBranding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingBranding(true);
+    try {
+      const updated = await uploadAndSaveBranding({
+        institutionName: institutionNameInput.trim() || 'EDU PANCASILA',
+        file: logoFile,
+      });
+      setBranding(updated);
+      setLogoFile(null);
+      onNotify('success', 'Logo & nama lembaga berhasil disimpan dan langsung tampil di seluruh aplikasi.');
+    } catch (err) {
+      onNotify(
+        'error',
+        err instanceof Error ? err.message : 'Gagal menyimpan logo lembaga.'
+      );
+    } finally {
+      setSavingBranding(false);
+    }
+  };
+
+  const handleResetLogo = () => {
+    openConfirmDelete({
+      title: 'Hapus Logo Lembaga?',
+      description: 'Logo lembaga akan dihapus dan tampilan kembali ke lambang default EDU PANCASILA.',
+      itemLabel: branding.institutionName || 'Logo Lembaga',
+      confirmText: 'Ya, Reset Logo',
+      onConfirm: async () => {
+        setSavingBranding(true);
+        try {
+          const updated = await resetInstitutionLogo();
+          setBranding(updated);
+          setLogoFile(null);
+          onNotify('success', 'Logo lembaga berhasil dihapus dan dikembalikan ke default.');
+        } catch (err) {
+          onNotify(
+            'error',
+            err instanceof Error ? err.message : 'Gagal mereset logo lembaga.'
+          );
+        } finally {
+          setSavingBranding(false);
+        }
+      },
+    });
   };
 
   // State form edit Email & Password Admin / Profil Guru
@@ -2875,11 +2960,112 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
             >
               <div>
                 <h1 className="font-display font-bold text-2xl text-[#14213D]">
-                  Pengaturan Admin Utama &amp; Database MySQL (XAMPP)
+                  Pengaturan Admin Utama &amp; Lembaga
                 </h1>
                 <p className="text-sm text-[#6C7890]">
-                  Ubah email dan password admin, kelola pendaftaran guru baru, kode undangan, serta koneksi database.
+                  Atur logo &amp; nama lembaga, email dan password admin, pendaftaran guru baru, serta kode undangan.
                 </p>
+              </div>
+
+              {/* LOGO & NAMA LEMBAGA */}
+              <div className="edu-card p-6 space-y-5 border-2 border-[#18A673]/20">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-[12px] bg-[#18A673] text-white flex items-center justify-center shrink-0">
+                    <Upload className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="font-display font-bold text-lg text-[#14213D]">
+                      Upload Logo Lembaga
+                    </h2>
+                    <p className="text-xs text-[#6C7890]">
+                      Logo yang diunggah akan otomatis tampil di halaman utama, login, dashboard siswa, serta panel guru &amp; admin.
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={handleSaveBranding} className="space-y-4">
+                  <div className="flex flex-col sm:flex-row items-center gap-5 rounded-[16px] bg-[#F6F9FD] border border-[#DCE8FA] p-4">
+                    <div className="w-24 h-24 rounded-2xl bg-white border border-[#DCE8FA] shadow-xs flex items-center justify-center overflow-hidden shrink-0 p-2">
+                      {logoPreviewUrl ? (
+                        <img
+                          src={logoPreviewUrl}
+                          alt="Pratinjau Logo Baru"
+                          className="w-full h-full object-contain"
+                        />
+                      ) : branding.logoUrl ? (
+                        <img
+                          src={branding.logoUrl}
+                          alt={branding.institutionName || 'Logo Lembaga'}
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <DefaultPancasilaSvg className="w-16 h-16" />
+                      )}
+                    </div>
+
+                    <div className="flex-1 w-full space-y-2.5 text-center sm:text-left">
+                      <div>
+                        <label className="block text-xs font-bold text-[#14213D] mb-1">
+                          Nama Lembaga / Sekolah
+                        </label>
+                        <input
+                          type="text"
+                          value={institutionNameInput}
+                          onChange={(e) => setInstitutionNameInput(e.target.value)}
+                          placeholder="Contoh: SD Negeri 1 Nusantara"
+                          maxLength={100}
+                          className="w-full px-3.5 py-2 rounded-[12px] border border-[#D4E2F4] bg-white text-sm font-semibold text-[#14213D]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-[#14213D] mb-1">
+                          Pilih File Logo (PNG, JPG, WebP, SVG · Maks. 5 MB)
+                        </label>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          onChange={handleSelectLogoFile}
+                          className="w-full text-xs sm:text-sm file:mr-3 file:py-2 file:px-4 file:rounded-[10px] file:border-0 file:bg-[#EAF4FF] file:text-[#0757C9] file:font-bold cursor-pointer"
+                        />
+                        {logoFile && (
+                          <p className="text-xs font-semibold text-[#18A673] mt-1">
+                            File dipilih: {logoFile.name} (klik Simpan untuk menerapkan)
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="submit"
+                      disabled={savingBranding}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-[12px] bg-[#18A673] hover:bg-[#13875d] text-white font-bold text-sm cursor-pointer disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      {savingBranding ? 'Menyimpan Logo...' : 'Simpan Logo Lembaga'}
+                    </button>
+
+                    {(branding.logoUrl || logoFile) && (
+                      <button
+                        type="button"
+                        disabled={savingBranding}
+                        onClick={() => {
+                          if (logoFile && !branding.logoUrl) {
+                            setLogoFile(null);
+                          } else {
+                            handleResetLogo();
+                          }
+                        }}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[12px] bg-[#FEECEC] hover:bg-[#fdd8d8] text-[#E52424] font-bold text-sm cursor-pointer disabled:opacity-60"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        Reset ke Logo Default
+                      </button>
+                    )}
+                  </div>
+                </form>
               </div>
 
               {/* EDIT EMAIL & PASSWORD ADMIN */}

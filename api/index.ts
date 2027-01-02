@@ -249,6 +249,12 @@ async function runSchemaQueries(db: Pool): Promise<void> {
       completed_material_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      setting_key VARCHAR(64) PRIMARY KEY,
+      setting_value TEXT NOT NULL DEFAULT '',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   `);
 
   const countRes = await db.query(
@@ -721,6 +727,268 @@ export default async function handler(req: Req, res: Res): Promise<void> {
             ),
           },
           counts,
+        });
+        return;
+      }
+
+      // ---------------------------------------------------------------
+      // INSTITUTION BRANDING & LOGO UPLOAD
+      // ---------------------------------------------------------------
+      case 'branding': {
+        const r = await db.query(
+          `SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('institution_name', 'institution_logo_url', 'institution_logo_mime')`
+        );
+        const map: Record<string, string> = {};
+        for (const row of r.rows) {
+          map[String(row.setting_key)] = String(row.setting_value || '');
+        }
+        const rawLogo = map.institution_logo_url || '';
+        let logoUrl = '';
+        if (rawLogo.startsWith(NEON_S3_PREFIX)) {
+          const key = rawLogo.slice(NEON_S3_PREFIX.length);
+          const v = crypto.createHash('md5').update(key).digest('hex').slice(0, 8);
+          logoUrl = `/api/index?action=logo_file&v=${v}`;
+        } else if (rawLogo) {
+          logoUrl = rawLogo;
+        }
+        sendJson(res, {
+          ok: true,
+          branding: {
+            institutionName: map.institution_name || 'EDU PANCASILA',
+            logoUrl,
+            logoMime: map.institution_logo_mime || '',
+          },
+        });
+        return;
+      }
+
+      case 'logo_file': {
+        const r = await db.query(
+          `SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('institution_logo_url', 'institution_logo_mime')`
+        );
+        const map: Record<string, string> = {};
+        for (const row of r.rows) {
+          map[String(row.setting_key)] = String(row.setting_value || '');
+        }
+        const rawLogo = map.institution_logo_url || '';
+        if (!rawLogo) {
+          sendError(res, 'Logo lembaga belum diunggah.', 404);
+          return;
+        }
+        if (!rawLogo.startsWith(NEON_S3_PREFIX)) {
+          res.statusCode = 302;
+          res.setHeader('Location', rawLogo);
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+          res.end();
+          return;
+        }
+        const key = rawLogo.slice(NEON_S3_PREFIX.length);
+        const mime = map.institution_logo_mime || 'image/png';
+        const signedUrl = await getSignedUrl(
+          getS3Client(),
+          new GetObjectCommand({
+            Bucket: STORAGE_BUCKET,
+            Key: key,
+            ResponseContentType: mime,
+            ResponseContentDisposition: 'inline',
+          }),
+          { expiresIn: 3600 }
+        );
+        res.statusCode = 302;
+        res.setHeader('Location', signedUrl);
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.end();
+        return;
+      }
+
+      case 'branding_presign_upload': {
+        if (!(await requireAdmin())) return;
+        const body = await readJsonBody(req);
+        const origName = String(body.fileName || 'logo.png').trim();
+        const contentType = String(body.contentType || 'image/png').trim();
+        const allowedTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
+        if (!allowedTypes.includes(contentType)) {
+          sendError(res, 'Format logo harus PNG, JPG, WebP, atau SVG.', 400);
+          return;
+        }
+        const extMap: Record<string, string> = {
+          'image/png': '.png',
+          'image/jpeg': '.jpg',
+          'image/webp': '.webp',
+          'image/svg+xml': '.svg',
+        };
+        const ext = extMap[contentType] || '.png';
+        const baseName = origName
+          .replace(/\.[a-z0-9]+$/i, '')
+          .replace(/[^a-zA-Z0-9._-]+/g, '_')
+          .slice(0, 60) || 'logo';
+        const key = `logos/${Date.now()}_${baseName}${ext}`;
+        const uploadUrl = await getSignedUrl(
+          getS3Client(),
+          new PutObjectCommand({
+            Bucket: STORAGE_BUCKET,
+            Key: key,
+            ContentType: contentType,
+          }),
+          { expiresIn: 600 }
+        );
+        sendJson(res, { ok: true, key, uploadUrl, contentType });
+        return;
+      }
+
+      case 'branding_update': {
+        if (!(await requireAdmin())) return;
+        const body = await readJsonBody(req);
+        const institutionName = String(body.institutionName ?? '').trim().slice(0, 100);
+        const storageKey = String(body.storageKey || '').trim();
+        const contentType = String(body.contentType || 'image/png').trim();
+
+        const upsertSetting = async (k: string, v: string) => {
+          await db.query(
+            `INSERT INTO app_settings (setting_key, setting_value, updated_at)
+             VALUES ($1, $2, NOW())
+             ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()`,
+            [k, v]
+          );
+        };
+
+        if (institutionName) {
+          await upsertSetting('institution_name', institutionName);
+        }
+        if (storageKey) {
+          // Hapus logo lama jika berbeda
+          const oldRes = await db.query(
+            `SELECT setting_value FROM app_settings WHERE setting_key = 'institution_logo_url' LIMIT 1`
+          );
+          const oldVal = String(oldRes.rows[0]?.setting_value || '');
+          if (oldVal.startsWith(NEON_S3_PREFIX) && oldVal !== `${NEON_S3_PREFIX}${storageKey}` && isStorageConfigured()) {
+            await getS3Client()
+              .send(new DeleteObjectCommand({ Bucket: STORAGE_BUCKET, Key: oldVal.slice(NEON_S3_PREFIX.length) }))
+              .catch(() => undefined);
+          }
+          await upsertSetting('institution_logo_url', `${NEON_S3_PREFIX}${storageKey}`);
+          await upsertSetting('institution_logo_mime', contentType);
+        }
+
+        const r = await db.query(
+          `SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('institution_name', 'institution_logo_url', 'institution_logo_mime')`
+        );
+        const map: Record<string, string> = {};
+        for (const row of r.rows) {
+          map[String(row.setting_key)] = String(row.setting_value || '');
+        }
+        const rawLogo = map.institution_logo_url || '';
+        const logoUrl = rawLogo.startsWith(NEON_S3_PREFIX)
+          ? `/api/index?action=logo_file&v=${crypto.createHash('md5').update(rawLogo.slice(NEON_S3_PREFIX.length)).digest('hex').slice(0, 8)}`
+          : rawLogo;
+
+        sendJson(res, {
+          ok: true,
+          branding: {
+            institutionName: map.institution_name || 'EDU PANCASILA',
+            logoUrl,
+            logoMime: map.institution_logo_mime || '',
+          },
+        });
+        return;
+      }
+
+      case 'branding_upload': {
+        if (!(await requireAdmin())) return;
+        const body = await readJsonBody(req);
+        const base64Data = String(body.fileBase64 || '').trim();
+        const contentType = String(body.contentType || 'image/png').trim();
+        const origName = String(body.fileName || 'logo.png').trim();
+        const institutionName = String(body.institutionName ?? '').trim().slice(0, 100);
+        if (!base64Data) {
+          sendError(res, 'Data file logo tidak ditemukan.', 400);
+          return;
+        }
+        const allowedTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
+        if (!allowedTypes.includes(contentType)) {
+          sendError(res, 'Format logo harus PNG, JPG, WebP, atau SVG.', 400);
+          return;
+        }
+        const extMap: Record<string, string> = {
+          'image/png': '.png',
+          'image/jpeg': '.jpg',
+          'image/webp': '.webp',
+          'image/svg+xml': '.svg',
+        };
+        const ext = extMap[contentType] || '.png';
+        const baseName = origName
+          .replace(/\.[a-z0-9]+$/i, '')
+          .replace(/[^a-zA-Z0-9._-]+/g, '_')
+          .slice(0, 60) || 'logo';
+        const key = `logos/${Date.now()}_${baseName}${ext}`;
+        const buffer = Buffer.from(base64Data, 'base64');
+        await getS3Client().send(
+          new PutObjectCommand({
+            Bucket: STORAGE_BUCKET,
+            Key: key,
+            Body: buffer,
+            ContentType: contentType,
+          })
+        );
+
+        const oldRes = await db.query(
+          `SELECT setting_value FROM app_settings WHERE setting_key = 'institution_logo_url' LIMIT 1`
+        );
+        const oldVal = String(oldRes.rows[0]?.setting_value || '');
+        if (oldVal.startsWith(NEON_S3_PREFIX) && isStorageConfigured()) {
+          await getS3Client()
+            .send(new DeleteObjectCommand({ Bucket: STORAGE_BUCKET, Key: oldVal.slice(NEON_S3_PREFIX.length) }))
+            .catch(() => undefined);
+        }
+
+        const upsertSetting = async (k: string, v: string) => {
+          await db.query(
+            `INSERT INTO app_settings (setting_key, setting_value, updated_at)
+             VALUES ($1, $2, NOW())
+             ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()`,
+            [k, v]
+          );
+        };
+        await upsertSetting('institution_logo_url', `${NEON_S3_PREFIX}${key}`);
+        await upsertSetting('institution_logo_mime', contentType);
+        if (institutionName) {
+          await upsertSetting('institution_name', institutionName);
+        }
+        const v = crypto.createHash('md5').update(key).digest('hex').slice(0, 8);
+        sendJson(res, {
+          ok: true,
+          branding: {
+            institutionName: institutionName || 'EDU PANCASILA',
+            logoUrl: `/api/index?action=logo_file&v=${v}`,
+            logoMime: contentType,
+          },
+        });
+        return;
+      }
+
+      case 'branding_reset_logo': {
+        if (!(await requireAdmin())) return;
+        const oldRes = await db.query(
+          `SELECT setting_value FROM app_settings WHERE setting_key = 'institution_logo_url' LIMIT 1`
+        );
+        const oldVal = String(oldRes.rows[0]?.setting_value || '');
+        if (oldVal.startsWith(NEON_S3_PREFIX) && isStorageConfigured()) {
+          await getS3Client()
+            .send(new DeleteObjectCommand({ Bucket: STORAGE_BUCKET, Key: oldVal.slice(NEON_S3_PREFIX.length) }))
+            .catch(() => undefined);
+        }
+        await db.query(`DELETE FROM app_settings WHERE setting_key IN ('institution_logo_url', 'institution_logo_mime')`);
+        const nameRes = await db.query(
+          `SELECT setting_value FROM app_settings WHERE setting_key = 'institution_name' LIMIT 1`
+        );
+        sendJson(res, {
+          ok: true,
+          branding: {
+            institutionName: String(nameRes.rows[0]?.setting_value || 'EDU PANCASILA'),
+            logoUrl: '',
+            logoMime: '',
+          },
         });
         return;
       }

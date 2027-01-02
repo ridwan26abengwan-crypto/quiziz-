@@ -34,6 +34,7 @@ import type {
   Student,
 } from './types/edu';
 import type { ScoredAttempt } from './utils/quizLogic';
+import { BrandProvider } from './components/BrandEmblem';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
 import { StudentLoginPage, TeacherLoginPage } from './components/AuthPages';
@@ -452,9 +453,11 @@ function MainApp() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <MotionConfig reducedMotion="user">
-        <MainApp />
-      </MotionConfig>
+      <BrandProvider>
+        <MotionConfig reducedMotion="user">
+          <MainApp />
+        </MotionConfig>
+      </BrandProvider>
     </ErrorBoundary>
   );
 }
