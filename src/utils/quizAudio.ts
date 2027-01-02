@@ -5,13 +5,14 @@
  * and never triggers broken-media network errors.
  */
 
-export type QuizMusicMood = 'ceria' | 'semangat' | 'pesta';
+export type QuizMusicMood = 'ceria' | 'semangat' | 'pesta' | 'arcade' | 'pawai';
 
 export interface QuizMusicTrackOption {
   id: QuizMusicMood;
   label: string;
   tempoBpm: number;
   description: string;
+  tag: string;
 }
 
 export const QUIZ_MUSIC_TRACKS: QuizMusicTrackOption[] = [
@@ -20,18 +21,35 @@ export const QUIZ_MUSIC_TRACKS: QuizMusicTrackOption[] = [
     label: 'Ceria Nusantara',
     tempoBpm: 128,
     description: 'Marimba ceria berirama pop yang bikin semangat',
+    tag: 'Pop Ceria',
   },
   {
     id: 'semangat',
     label: 'Semangat Juara',
     tempoBpm: 138,
     description: 'Irama arena kuis cepat penuh energi ala game show',
+    tag: 'Game Show',
   },
   {
     id: 'pesta',
     label: 'Pesta Kuis',
     tempoBpm: 142,
     description: 'Groove karnaval seru dengan ketukan riang',
+    tag: 'Karnaval',
+  },
+  {
+    id: 'arcade',
+    label: 'Arcade Seru',
+    tempoBpm: 150,
+    description: 'Chiptune lincah ala permainan klasik yang bikin nagih',
+    tag: 'Arcade 8-Bit',
+  },
+  {
+    id: 'pawai',
+    label: 'Pawai Merdeka',
+    tempoBpm: 132,
+    description: 'Irama mars riang penuh kebanggaan dan keceriaan',
+    tag: 'Mars Riang',
   },
 ];
 
@@ -153,6 +171,60 @@ export const PATTERNS: Record<QuizMusicMood, StepPattern> = {
       'KH', 'S', 'SH', 'S', 'KH', 'KH', 'SH', 'S',
     ],
   },
+  arcade: {
+    stepMs: 200,
+    lead: [
+      'E5', 'G5', 'A5', 'C6', 'B5', 'A5', 'G5', 'E5',
+      'D5', 'F5', 'A5', 'D5', 'E5', 'G5', 'B5', 'G5',
+      'C6', 'B5', 'A5', 'G5', 'F5', 'A5', 'G5', 'E5',
+      'D5', 'E5', 'F5', 'G5', 'A5', 'B5', 'C6', null,
+    ],
+    harmony: [
+      'C5', null, 'E5', null, 'G4', null, 'E5', null,
+      'A4', null, 'D5', null, 'B4', null, 'G4', null,
+      'E5', null, 'C5', null, 'A4', null, 'C5', null,
+      'F4', null, 'A4', null, 'G4', null, 'E5', null,
+    ],
+    bass: [
+      'C3', 'C4', 'G3', 'C4', 'E3', 'C4', 'G3', 'C4',
+      'D3', 'D4', 'A3', 'D4', 'G3', 'D4', 'B3', 'D4',
+      'A3', 'A3', 'E3', 'A3', 'F3', 'F3', 'C4', 'F3',
+      'G3', 'A3', 'B3', 'C4', 'G3', 'F3', 'E3', 'G3',
+    ],
+    drums: [
+      'KH', 'H', 'SH', 'H', 'KH', 'H', 'SH', 'H',
+      'KH', 'S', 'SH', 'H', 'KH', 'H', 'SH', 'S',
+      'KH', 'H', 'SH', 'H', 'KH', 'KH', 'SH', 'H',
+      'KH', 'S', 'SH', 'S', 'KH', 'S', 'KH', 'SH',
+    ],
+  },
+  pawai: {
+    stepMs: 227,
+    lead: [
+      'C5', 'C5', 'E5', 'G5', 'G5', 'E5', 'F5', 'D5',
+      'E5', 'C5', 'D5', 'G4', 'C5', 'E5', 'G5', null,
+      'A5', 'A5', 'G5', 'F5', 'E5', 'G5', 'F5', 'E5',
+      'D5', 'E5', 'F5', 'D5', 'C5', 'E5', 'C5', null,
+    ],
+    harmony: [
+      'G4', null, 'C5', null, 'E4', null, 'A4', null,
+      'G4', null, 'F4', null, 'E4', null, 'C5', null,
+      'F4', null, 'A4', null, 'G4', null, 'C5', null,
+      'F4', null, 'G4', null, 'E4', null, 'G4', null,
+    ],
+    bass: [
+      'C3', null, 'G3', null, 'C3', null, 'G3', null,
+      'C3', null, 'G3', null, 'C3', 'D3', 'E3', 'G3',
+      'F3', null, 'C4', null, 'C3', null, 'G3', null,
+      'G3', null, 'G3', null, 'C3', 'G3', 'C3', null,
+    ],
+    drums: [
+      'KH', 'H', 'SH', 'S', 'KH', 'H', 'SH', 'S',
+      'KH', 'H', 'SH', 'H', 'KH', 'S', 'SH', 'S',
+      'KH', 'H', 'SH', 'S', 'KH', 'H', 'SH', 'S',
+      'KH', 'S', 'SH', 'S', 'KH', 'KH', 'SH', 'S',
+    ],
+  },
 };
 
 export interface VictoryCheerConfig {
@@ -187,6 +259,7 @@ class QuizAudioEngine {
   private isPlayingMusic = false;
   private muted = false;
   private sfxEnabled = true;
+  private musicVolume = 0.36;
   private mood: QuizMusicMood = 'ceria';
   private lastIntroAt: number | null = null;
   private lastCheerAt: number | null = null;
@@ -205,9 +278,9 @@ class QuizAudioEngine {
         this.musicGain = this.ctx.createGain();
         this.sfxGain = this.ctx.createGain();
 
-        this.masterGain.gain.value = this.muted ? 0 : 0.84;
-        this.musicGain.gain.value = 0.34;
-        this.sfxGain.gain.value = this.sfxEnabled ? 0.56 : 0;
+        this.masterGain.gain.value = this.muted ? 0 : 0.88;
+        this.musicGain.gain.value = this.musicVolume;
+        this.sfxGain.gain.value = this.sfxEnabled ? 0.62 : 0;
 
         this.musicGain.connect(this.masterGain);
         this.sfxGain.connect(this.masterGain);
@@ -443,22 +516,44 @@ class QuizAudioEngine {
     const drum = pattern.drums[idx];
 
     if (!this.muted) {
+      const isArcade = this.mood === 'arcade';
+      const isMarch = this.mood === 'pawai';
       if (leadNote && NOTE_FREQ[leadNote]) {
-        // Bright marimba/synth pluck lead + octave sparkle
-        this.playTone(NOTE_FREQ[leadNote], 0.19, 'triangle', 0.36, 'music', 0, 2600);
-        this.playTone(NOTE_FREQ[leadNote] * 2, 0.075, 'sine', 0.11, 'music');
+        // Bright marimba/synth pluck lead + octave sparkle (square wave for arcade!)
+        this.playTone(
+          NOTE_FREQ[leadNote],
+          isArcade ? 0.14 : 0.2,
+          isArcade ? 'square' : 'triangle',
+          isArcade ? 0.2 : 0.38,
+          'music',
+          0,
+          isArcade ? 2200 : 2800
+        );
+        this.playTone(NOTE_FREQ[leadNote] * 2, 0.085, 'sine', 0.13, 'music');
       }
       if (harmonyNote && NOTE_FREQ[harmonyNote]) {
-        this.playTone(NOTE_FREQ[harmonyNote], 0.2, 'sine', 0.16, 'music');
+        this.playTone(
+          NOTE_FREQ[harmonyNote],
+          0.22,
+          isMarch ? 'triangle' : 'sine',
+          0.18,
+          'music'
+        );
       }
       if (bassNote && NOTE_FREQ[bassNote]) {
-        this.playTone(NOTE_FREQ[bassNote], 0.21, 'sawtooth', 0.22, 'music', 0, 520);
+        this.playTone(NOTE_FREQ[bassNote], 0.21, 'sawtooth', 0.24, 'music', 0, 560);
+      }
+      // Subtle upbeat shimmer accent on phrase starts & turnarounds
+      if (idx % 8 === 0) {
+        this.playTone(NOTE_FREQ.C6, 0.11, 'sine', 0.08, 'music', 0.02);
+      } else if (idx % 8 === 4 && (this.mood === 'pesta' || this.mood === 'semangat')) {
+        this.playTone(NOTE_FREQ.G5, 0.09, 'sine', 0.07, 'music', 0.02);
       }
       if (drum === 'K' || drum === 'KH') {
         this.playKick();
       }
       if (drum === 'S' || drum === 'SH') {
-        this.playSnareClap();
+        this.playSnareClap(0, 'music', isMarch ? 0.28 : 0.24);
       }
       if (drum === 'H' || drum === 'KH' || drum === 'SH') {
         this.playHiHat();
@@ -517,17 +612,29 @@ class QuizAudioEngine {
     this.isPlayingMusic = false;
   }
 
+  public setMusicVolume(level0to1: number) {
+    const clamped = Math.max(0.05, Math.min(0.85, level0to1));
+    this.musicVolume = clamped;
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(clamped, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  public getMusicVolume(): number {
+    return this.musicVolume;
+  }
+
   public setMuted(muted: boolean) {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.84, this.ctx.currentTime, 0.03);
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.88, this.ctx.currentTime, 0.03);
     }
   }
 
   public setSfxEnabled(enabled: boolean) {
     this.sfxEnabled = enabled;
     if (this.sfxGain && this.ctx) {
-      this.sfxGain.gain.setTargetAtTime(enabled ? 0.56 : 0, this.ctx.currentTime, 0.03);
+      this.sfxGain.gain.setTargetAtTime(enabled ? 0.62 : 0, this.ctx.currentTime, 0.03);
     }
   }
 
@@ -536,10 +643,24 @@ class QuizAudioEngine {
       isPlaying: this.isPlayingMusic,
       muted: this.muted,
       sfxEnabled: this.sfxEnabled,
+      musicVolume: this.musicVolume,
       mood: this.mood,
       lastIntroAt: this.lastIntroAt,
       lastCheerAt: this.lastCheerAt,
     };
+  }
+
+  public playAllAnsweredChime() {
+    if (this.muted || !this.sfxEnabled) return;
+    const notes: [NoteName, number][] = [
+      ['E5', 0],
+      ['G5', 0.07],
+      ['B5', 0.14],
+      ['C6', 0.21],
+    ];
+    for (const [n, d] of notes) {
+      this.playTone(NOTE_FREQ[n], 0.18, 'triangle', 0.28, 'sfx', d);
+    }
   }
 
   // Sound Effects

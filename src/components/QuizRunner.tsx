@@ -124,11 +124,13 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
 
   // Audio & Music controls
   const [musicMood, setMusicMood] = useState<QuizMusicMood>('semangat');
+  const [musicVolume, setMusicVolume] = useState<number>(60);
   const [musicMuted, setMusicMuted] = useState(false);
   const [sfxEnabled, setSfxEnabled] = useState(true);
   const [isMusicPlaying, setIsMusicPlaying] = useState(false);
   const [lobbyPreviewPlaying, setLobbyPreviewPlaying] = useState(false);
   const countdownTimerRef = useRef<number | null>(null);
+  const allAnsweredPlayedRef = useRef(false);
 
   const clearCountdownTimer = () => {
     if (countdownTimerRef.current !== null) {
@@ -240,6 +242,15 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     quizAudio.changeMood(mood);
   };
 
+  const handleVolumeChange = (percent: number) => {
+    setMusicVolume(percent);
+    quizAudio.setMusicVolume((percent / 100) * 0.72);
+    if (percent > 0 && musicMuted) {
+      setMusicMuted(false);
+      quizAudio.setMuted(false);
+    }
+  };
+
   const toggleLobbyMusicPreview = () => {
     if (lobbyPreviewPlaying) {
       quizAudio.stopMusic();
@@ -271,6 +282,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     setSubmitError('');
     setElapsedSeconds(0);
     setLobbyPreviewPlaying(false);
+    allAnsweredPlayedRef.current = false;
 
     // Start upbeat quiz intro & groove immediately inside the user click gesture!
     quizAudio.unlock();
@@ -309,11 +321,20 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   };
 
   const handleSelectOption = (questionId: string, optionKey: OptionKey) => {
-    setSelectedAnswers((prev) => ({
-      ...prev,
+    const nextAnswers = {
+      ...selectedAnswers,
       [questionId]: optionKey,
-    }));
+    };
+    setSelectedAnswers(nextAnswers);
     quizAudio.playSelectOption(OPTION_KEYS.indexOf(optionKey));
+
+    const allNowAnswered =
+      quizQuestions.length > 0 &&
+      quizQuestions.every((q) => Boolean(nextAnswers[q.id]));
+    if (allNowAnswered && !allAnsweredPlayedRef.current) {
+      allAnsweredPlayedRef.current = true;
+      window.setTimeout(() => quizAudio.playAllAnsweredChime(), 120);
+    }
   };
 
   const handleConfirmFinish = async () => {
@@ -365,19 +386,24 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
           {/* Decorative Celebratory Confetti Ribbons (compositor-only, reduced-motion safe) */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-28 overflow-hidden"
+            className="pointer-events-none absolute inset-x-0 top-0 h-36 overflow-hidden"
           >
             {[
-              { left: '10%', color: '#0757C9', delay: '0s' },
-              { left: '24%', color: '#F5B700', delay: '0.35s' },
-              { left: '42%', color: '#18A673', delay: '0.15s' },
-              { left: '62%', color: '#E52424', delay: '0.5s' },
-              { left: '78%', color: '#0757C9', delay: '0.25s' },
-              { left: '90%', color: '#F5B700', delay: '0.45s' },
+              { left: '6%', color: '#0757C9', delay: '0s' },
+              { left: '14%', color: '#F5B700', delay: '0.28s' },
+              { left: '22%', color: '#E11D48', delay: '0.1s' },
+              { left: '31%', color: '#18A673', delay: '0.42s' },
+              { left: '40%', color: '#8B5CF6', delay: '0.18s' },
+              { left: '49%', color: '#F5B700', delay: '0.52s' },
+              { left: '58%', color: '#0EA5E9', delay: '0.06s' },
+              { left: '67%', color: '#E52424', delay: '0.34s' },
+              { left: '76%', color: '#18A673', delay: '0.22s' },
+              { left: '84%', color: '#F5B700', delay: '0.46s' },
+              { left: '92%', color: '#0757C9', delay: '0.15s' },
             ].map((piece, i) => (
               <span
                 key={i}
-                className="quiz-confetti-piece absolute top-0 w-2.5 h-5 rounded-sm opacity-70"
+                className="quiz-confetti-piece absolute top-0 w-2.5 h-5 rounded-sm opacity-80"
                 style={{
                   left: piece.left,
                   backgroundColor: piece.color,
@@ -392,10 +418,40 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
               initial={prefersReducedMotion ? false : { scale: 0.4, rotate: -14 }}
               animate={{ scale: 1, rotate: 0 }}
               transition={{ type: 'spring', stiffness: 360, damping: 18 }}
-              className="w-20 h-20 rounded-full bg-gradient-to-br from-[#FFF5D6] to-[#FFE28A] text-[#B45309] flex items-center justify-center mx-auto shadow-sm border border-[#F5B700]/40"
+              className="w-24 h-24 rounded-full bg-gradient-to-br from-[#FFF6D6] via-[#FFE28A] to-[#F5B700] text-[#92400E] flex items-center justify-center mx-auto shadow-lg ring-8 ring-[#FFF6D6]"
             >
-              <Trophy className="w-10 h-10" />
+              <Trophy className="w-12 h-12" />
             </motion.div>
+
+            {/* Animated 1-3 Stars Rating */}
+            <div className="flex items-center justify-center gap-2" aria-label={`Bintang: ${scored.percentage >= 80 ? 3 : scored.percentage >= 50 ? 2 : 1} dari 3`}>
+              {[1, 2, 3].map((starNum) => {
+                const earned =
+                  starNum === 1 ||
+                  (starNum === 2 && scored.percentage >= 50) ||
+                  (starNum === 3 && scored.percentage >= 80);
+                return (
+                  <motion.span
+                    key={starNum}
+                    initial={prefersReducedMotion ? false : { scale: 0, rotate: -25 }}
+                    animate={{ scale: 1, rotate: 0 }}
+                    transition={{
+                      type: 'spring',
+                      stiffness: 420,
+                      damping: 18,
+                      delay: 0.1 + starNum * 0.08,
+                    }}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center text-lg shadow-xs ${
+                      earned
+                        ? 'bg-[#F5B700] text-[#14213D]'
+                        : 'bg-[#E2ECF8] text-[#94A3B8]'
+                    }`}
+                  >
+                    ★
+                  </motion.span>
+                );
+              })}
+            </div>
 
             <div className="space-y-1.5">
               <div className="text-xs font-bold text-[#0757C9] tracking-wide">
@@ -723,37 +779,37 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
             </div>
 
             {/* Interactive Music Selector Card inside Lobby */}
-            <div className="rounded-[18px] bg-white/12 border border-white/20 p-4 sm:p-5 space-y-3 lg:min-w-[390px]">
+            <div className="rounded-[20px] bg-white/14 backdrop-blur-md border border-white/25 p-4 sm:p-5 space-y-3.5 lg:min-w-[430px] shadow-inner">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 font-display font-bold text-sm">
                   <Disc3
-                    className={`w-4 h-4 text-[#F5B700] ${
+                    className={`w-5 h-5 text-[#F5B700] ${
                       lobbyPreviewPlaying && !prefersReducedMotion ? 'animate-spin' : ''
                     }`}
                   />
-                  Musik Latar Kuis
+                  <span>Studio Musik Kuis ({QUIZ_MUSIC_TRACKS.length} Irama Seru)</span>
                 </div>
                 <motion.button
                   type="button"
                   whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
                   onClick={toggleLobbyMusicPreview}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[#F5B700] text-[#14213D] font-bold text-xs hover:bg-[#ffd247] transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[#F5B700] text-[#14213D] font-bold text-xs hover:bg-[#ffd247] transition-colors cursor-pointer whitespace-nowrap shadow-xs"
                 >
                   {lobbyPreviewPlaying ? (
                     <>
                       <Square className="w-3 h-3 fill-current" />
-                      Hentikan Pratinjau
+                      Stop
                     </>
                   ) : (
                     <>
                       <Play className="w-3 h-3 fill-current" />
-                      Putar Pratinjau
+                      Putar
                     </>
                   )}
                 </motion.button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {QUIZ_MUSIC_TRACKS.map((track) => {
                   const selected = musicMood === track.id;
                   return (
@@ -763,26 +819,46 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                       whileHover={prefersReducedMotion ? undefined : { y: -2 }}
                       whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
                       onClick={() => handleChangeMood(track.id)}
-                      className={`p-2.5 rounded-[12px] text-left transition-colors cursor-pointer border ${
+                      className={`p-2.5 rounded-[12px] text-left transition-all cursor-pointer border ${
                         selected
-                          ? 'bg-white text-[#063B8F] border-white font-bold'
+                          ? 'bg-white text-[#063B8F] border-white font-bold shadow-md'
                           : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
                       }`}
                     >
                       <div className="text-xs font-bold truncate">{track.label}</div>
                       <div
-                        className={`text-[11px] truncate ${
-                          selected ? 'text-[#6C7890]' : 'text-[#EAF4FF]/80'
+                        className={`text-[10px] truncate mt-0.5 ${
+                          selected ? 'text-[#0757C9] font-semibold' : 'text-[#EAF4FF]/80'
                         }`}
                       >
-                        {track.tempoBpm} BPM
+                        {track.tag} · {track.tempoBpm} BPM
                       </div>
                     </motion.button>
                   );
                 })}
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+              {/* Volume Slider */}
+              <div className="flex items-center gap-3 pt-1">
+                <span className="text-[11px] font-bold text-[#EAF4FF] whitespace-nowrap">
+                  Volume Musik
+                </span>
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={5}
+                  value={musicMuted ? 0 : musicVolume}
+                  onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                  aria-label="Atur volume musik kuis"
+                  className="flex-1 accent-[#F5B700] cursor-pointer"
+                />
+                <span className="text-[11px] font-mono font-bold text-[#F5B700] tabular-nums w-9 text-right">
+                  {musicMuted ? '0%' : `${musicVolume}%`}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/15 text-xs">
                 <button
                   type="button"
                   onClick={toggleMuteMusic}
@@ -793,7 +869,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                   ) : (
                     <Volume2 className="w-4 h-4 text-[#F5B700]" />
                   )}
-                  {musicMuted ? 'Musik: Dimatikan' : 'Musik: Otomatis Nyala'}
+                  {musicMuted ? 'Musik: Mati' : 'Musik: Aktif'}
                 </button>
                 <button
                   type="button"
@@ -802,6 +878,16 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[#F5B700]" />
                   {sfxEnabled ? 'Efek Suara: Aktif' : 'Efek Suara: Mati'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    quizAudio.unlock();
+                    quizAudio.playHoreeCheer(100);
+                  }}
+                  className="inline-flex items-center gap-1 text-[#F5B700] hover:text-white font-bold cursor-pointer"
+                >
+                  Tes Horeee!
                 </button>
               </div>
             </div>
@@ -1046,12 +1132,14 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       <AnimatePresence mode="wait">
         <motion.div
           key={currentQuestion.id}
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={prefersReducedMotion ? undefined : { opacity: 0, y: -8 }}
-          transition={{ duration: 0.16 }}
-          className="edu-card p-6 sm:p-8 space-y-6"
+          initial={prefersReducedMotion ? false : { opacity: 0, y: 10, scale: 0.99 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={prefersReducedMotion ? undefined : { opacity: 0, y: -10, scale: 0.99 }}
+          transition={{ duration: 0.18 }}
+          className="edu-card overflow-hidden"
         >
+          <div className="h-2 bg-gradient-to-r from-[#0757C9] via-[#F5B700] via-60% to-[#18A673]" />
+          <div className="p-6 sm:p-8 space-y-6">
           <div className="space-y-2 border-b border-[#EEF3FA] pb-5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold tabular-nums">
               <div className="flex flex-wrap items-center gap-2">
@@ -1196,6 +1284,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                 SELESAI & KUMPULKAN
               </motion.button>
             )}
+          </div>
           </div>
         </motion.div>
       </AnimatePresence>
