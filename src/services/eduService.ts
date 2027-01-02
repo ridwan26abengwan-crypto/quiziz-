@@ -440,7 +440,7 @@ export function subscribeBooks(
 ): () => void {
   return createPoller(async () => {
     const res = await apiGet<{ items: Book[] }>('books', { all: isTeacher ? 1 : 0 });
-    callback(res.items && res.items.length > 0 ? res.items : [SEED_BOOK]);
+    callback(res.items || []);
   });
 }
 

@@ -1883,12 +1883,18 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                           </td>
                           <td className="py-3.5 px-5">
                             <span
-                              className={`text-xs font-bold ${
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${
                                 book.isActive
-                                  ? 'text-[#18A673]'
-                                  : 'text-[#6C7890]'
+                                  ? 'bg-[#EAF9F3] text-[#116E4C] border-[#18A673]/30'
+                                  : 'bg-[#FEECEC] text-[#A81818] border-[#E52424]/30'
                               }`}
                             >
+                              <span
+                                className={`w-2 h-2 rounded-full ${
+                                  book.isActive ? 'bg-[#18A673]' : 'bg-[#E52424]'
+                                }`}
+                                aria-hidden="true"
+                              />
                               {book.isActive ? 'Aktif' : 'Nonaktif'}
                             </span>
                           </td>
@@ -1905,16 +1911,45 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                             </button>
                             <button
                               type="button"
+                              disabled={busy}
+                              title={
+                                book.isActive
+                                  ? 'Klik untuk menonaktifkan buku dari siswa'
+                                  : 'Klik untuk mengaktifkan buku bagi siswa'
+                              }
                               onClick={async () => {
-                                await toggleBookActiveByTeacher(
-                                  book,
-                                  !book.isActive
-                                );
-                                onNotify('success', 'Status buku diperbarui.');
+                                const nextActive = !book.isActive;
+                                setBusy(true);
+                                try {
+                                  await toggleBookActiveByTeacher(book, nextActive);
+                                  onNotify(
+                                    'success',
+                                    nextActive
+                                      ? `Buku "${book.title}" berhasil diaktifkan untuk siswa.`
+                                      : `Buku "${book.title}" dinonaktifkan dari akun siswa.`
+                                  );
+                                } catch (err) {
+                                  onNotify(
+                                    'error',
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Gagal memperbarui status buku.'
+                                  );
+                                } finally {
+                                  setBusy(false);
+                                }
                               }}
-                              className="px-3 py-1.5 rounded-[10px] bg-[#EAF9F3] text-[#18A673] text-xs font-bold cursor-pointer"
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60 ${
+                                book.isActive
+                                  ? 'bg-[#18A673] hover:bg-[#13875d]'
+                                  : 'bg-[#E52424] hover:bg-[#C81E1E]'
+                              }`}
                             >
-                              {book.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                              <span
+                                className="w-2 h-2 rounded-full bg-white"
+                                aria-hidden="true"
+                              />
+                              {book.isActive ? 'Aktif' : 'Nonaktif'}
                             </button>
                             <button
                               type="button"
